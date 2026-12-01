@@ -46,3 +46,12 @@ catalog reaches 3+ wallpapers. Promotions: occasional 0.99 limited-time sale.
 - Privacy policy: https://i-marx.github.io/TerraLive/
 - Category: Personalization
 - Content rating: Everyone. Data safety: no data collected.
+
+
+## Store copy v2 (1 Dec 2026, per m.labs dashboard targets)
+
+- Play title (en-US): Earth Live Wallpaper Terra
+- Short description (en-US): Live Earth wallpaper for your home and lock screen
+- All 15 translated listings carry the same short-description message, translated natively.
+- Phone screenshots v2: terra_01_cover_<lang> (localised headline cover, 1080x1920), terra_02_full_globe, terra_03_low_orbit, terra_04_moonlit_night (engine renders, 1080x1920). Sources on branch store-assets under store/shots/. Covers are generated per language; renders are shared.
+- 7-inch and 10-inch tablet screenshots: same set (default language).
