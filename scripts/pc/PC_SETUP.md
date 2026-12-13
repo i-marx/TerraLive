@@ -31,3 +31,13 @@ Notes
 - If the PC is off or a run fails, the stream keeps looping the last good render. Nothing breaks.
 - Loop is 120 s, one full globe rotation, 1920x1080 at 30 fps, same watermark and ambient audio as before.
 - publish.log in C:\terra-pc records every run.
+
+## Silent scheduling (current setup)
+
+The task runs through a hidden launcher so no window flashes:
+
+    Set-Content C:\terra-pc\run_hidden.vbs 'CreateObject("WScript.Shell").Run "powershell -NoProfile -ExecutionPolicy Bypass -File C:\terra-pc\publish_loop.ps1", 0, False'
+    schtasks /Create /TN TerraFreshLoop /TR "wscript.exe C:\terra-pc\run_hidden.vbs" /SC MINUTE /MO 30 /F
+
+Cadence: every 30 minutes while logged in; server pull timer at 10 minutes.
+publish.log shows one "published fresh loop" line per successful run.
