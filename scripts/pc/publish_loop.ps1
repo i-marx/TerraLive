@@ -4,6 +4,10 @@
 # If anything fails, the stream keeps playing the previous loop. Nothing breaks.
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+
+# single-instance lock: if another run is active, leave quietly
+$mtx = New-Object System.Threading.Mutex($false, 'Global\TerraFreshLoop')
+if (-not $mtx.WaitOne(0)) { "[$(Get-Date -Format s)] another run active, skipping" | Add-Content publish.log; exit 0 }
 $FPS = 30; $DUR = 120
 $env:FPS = "$FPS"; $env:DUR = "$DUR"; $env:W = '5120'; $env:H = '2880'
 
@@ -14,7 +18,7 @@ if ($LASTEXITCODE -ne 0) { throw 'render failed' }
 $VF = "[0:v]scale=3840:2160:flags=lanczos,fps=$FPS,setsar=1,drawtext=fontfile='C\:/Windows/Fonts/arial.ttf':text='Earth live wallpaper Terra - on Google Play':fontsize=32:fontcolor=white@0.10:x=48:y=h-th-36[v]"
 $AE = "aevalsrc='0.055*sin(2*PI*55*t)*(0.75+0.25*sin(2*PI*0.031*t)) + 0.038*sin(2*PI*110.4*t)*(0.75+0.25*sin(2*PI*0.047*t+1.3)) + 0.030*sin(2*PI*164.6*t)*(0.72+0.28*sin(2*PI*0.023*t+2.1)) + 0.024*sin(2*PI*221.2*t)*(0.7+0.3*sin(2*PI*0.037*t+0.7)) + 0.012*sin(2*PI*329.6*t)*(0.65+0.35*sin(2*PI*0.019*t+2.8))':s=44100:d=${DUR}[dr]; anoisesrc=color=brown:r=44100:d=${DUR}:a=0.18[b0]; [b0]lowpass=f=420,volume='0.30+0.16*sin(2*PI*0.013*t)':eval=frame[wa]; [dr][wa]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.70[a]"
 
-ffmpeg -y -hide_banner -loglevel error -framerate $FPS -i frames/f%05d.jpg -filter_complex "$VF; $AE" -map "[v]" -map "[a]" -shortest -c:v h264_nvenc -preset p5 -rc vbr -b:v 30000k -maxrate 35000k -bufsize 60000k -g 60 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart loop_new.mp4
+ffmpeg -y -hide_banner -loglevel error -framerate $FPS -i frames/f%05d.jpg -filter_complex "$VF; $AE" -map "[v]" -map "[a]" -shortest -c:v h264_nvenc -preset p5 -rc vbr -cq 19 -b:v 30000k -maxrate 35000k -bufsize 60000k -g 60 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart loop_new.mp4
 if ($LASTEXITCODE -ne 0) {
   "[$(Get-Date -Format s)] NVENC unavailable, falling back to CPU x264" | Add-Content publish.log
   ffmpeg -y -hide_banner -loglevel error -framerate $FPS -i frames/f%05d.jpg -filter_complex "$VF; $AE" -map "[v]" -map "[a]" -shortest -c:v libx264 -preset veryfast -b:v 30000k -maxrate 35000k -bufsize 60000k -g 60 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart loop_new.mp4
