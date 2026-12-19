@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Terra Sky: the clouds above you</title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000}
+  canvas{display:block;width:100vw;height:100vh}
+  *{user-select:none;-webkit-user-select:none;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+'use strict';
+/* ============================================================
+   TERRA SKY v2 (Dec 19, rebuilt): you lie on the ground and look up.
+   Live weather for your exact spot (Open-Meteo, refreshed every
+   15 minutes) decides how much low, mid and high cloud there is,
+   where the wind pushes it, and whether it rains or snows. The Sun
+   and Moon sit where they really are, stars come out at night.
+   Clouds are drawn per pixel in a shader: cellular cumulus, a mid
+   deck and streaky cirrus, lit by the real Sun.
+   ============================================================ */
+const Q = new URLSearchParams(location.search);
+const CFG = {
+  lat: parseFloat(Q.get('lat')), lon: parseFloat(Q.get('lon')),
+  hshift: parseFloat(Q.get('hshift')) || 0,          /* preview: shift the clock */
+  scale: Math.min(1, parseFloat(Q.get('rs')) || 0.5), /* render scale: clouds are soft, half res is plenty */
+  force: Q.get('wx')                                  /* preview: 'clear' | 'cumulus' | 'overcast' | 'rain' | 'snow' */
+};
+if(!isFinite(CFG.lat) || !isFinite(CFG.lon)){ CFG.lat = 54.69; CFG.lon = 25.28; }
+const D2R = Math.PI/180;
+const now = () => Date.now() + CFG.hshift*3600000;
+
+/* ---------- Sun and Moon: low precision ephemeris, good to ~0.5 deg ---------- */
+function jd(ms){ return ms/86400000 + 2440587.5; }
+function altAz(raDeg, decDeg, ms){
+  const n = jd(ms) - 2451545.0;
+  const gmst = (280.46061837 + 360.98564736629*n) % 360;
+  const H = (gmst + CFG.lon - raDeg) * D2R, d = decDeg*D2R, p = CFG.lat*D2R;
+  const alt = Math.asin(Math.sin(p)*Math.sin(d) + Math.cos(p)*Math.cos(d)*Math.cos(H));
+  const az = Math.atan2(-Math.sin(H)*Math.cos(d), Math.cos(p)*Math.sin(d) - Math.sin(p)*Math.cos(d)*Math.cos(H));
+  return [alt, az];
+}
+function eclToEq(lam, bet, n){
+  const e = (23.439 - 0.0000004*n)*D2R, l = lam*D2R, b = bet*D2R;
+  const ra = Math.atan2(Math.sin(l)*Math.cos(e) - Math.tan(b)*Math.sin(e), Math.cos(l));
+  const dec = Math.asin(Math.sin(b)*Math.cos(e) + Math.cos(b)*Math.sin(e)*Math.sin(l));
+  return [ra/D2R, dec/D2R];
+}
+function sunMoon(ms){
+  const n = jd(ms) - 2451545.0;
+  const g = (357.529 + 0.98560028*n)*D2R, q = 280.459 + 0.98564736*n;
+  const sl = q + 1.915*Math.sin(g) + 0.020*Math.sin(2*g);
+  const s = eclToEq(sl, 0, n);
+  const L = 218.316 + 13.176396*n, M = (134.963 + 13.064993*n)*D2R, F = (93.272 + 13.229350*n)*D2R;
+  const ml = L + 6.289*Math.sin(M), mb = 5.128*Math.sin(F);
+  const m = eclToEq(ml, mb, n);
+  const phase = (1 - Math.cos(((ml - sl) % 360)*D2R)) / 2;   /* 0 new .. 1 full */
+  return { sun: altAz(s[0], s[1], ms), moon: altAz(m[0], m[1], ms), phase };
+}
+function dirOf(aa){ /* east, north, up */
+  const alt = aa[0], az = aa[1];
+  return [Math.cos(alt)*Math.sin(az), Math.cos(alt)*Math.cos(az), Math.sin(alt)];
+}
+
+/* ---------- live weather above the user ---------- */
+const WX = { low: 0.35, mid: 0.15, high: 0.25, rain: 0, snow: 0, windDir: 250, wind: 4, code: 2, ok: 0 };
+function applyForce(){
+  const f = CFG.force; if(!f) return false;
+  const P = { clear:[0.02,0,0.05,0,0], cumulus:[0.45,0.05,0.2,0,0], overcast:[1,0.7,0.3,0,0], rain:[1,0.9,0.4,1,0], snow:[0.95,0.8,0.2,0,1] }[f];
+  if(!P) return false;
+  WX.low = P[0]; WX.mid = P[1]; WX.high = P[2]; WX.rain = P[3]; WX.snow = P[4]; WX.ok = 1; return true;
+}
+function loadWeather(){
+  if(applyForce()) return;
+  try{
+    const c = JSON.parse(localStorage.getItem('terra_sky_wx') || 'null');
+    if(c && Date.now() - c.t < 15*60*1000){ Object.assign(WX, c.w); return; }
+    if(c) Object.assign(WX, c.w);
+  }catch(e){}
+  const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + CFG.lat.toFixed(3) + '&longitude=' + CFG.lon.toFixed(3) +
+    '&current=cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation,rain,showers,snowfall,weather_code,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms';
+  fetch(u).then(r => r.json()).then(j => {
+    const c = j.current; if(!c) return;
+    WX.low = (c.cloud_cover_low||0)/100; WX.mid = (c.cloud_cover_mid||0)/100; WX.high = (c.cloud_cover_high||0)/100;
+    WX.snow = (c.snowfall||0) > 0 || [71,73,75,77,85,86].indexOf(c.weather_code) >= 0 ? 1 : 0;
+    WX.rain = !WX.snow && ((c.rain||0) + (c.showers||0) > 0 || [51,53,55,61,63,65,80,81,82,95].indexOf(c.weather_code) >= 0) ? 1 : 0;
+    WX.wind = c.wind_speed_10m || 3; WX.windDir = c.wind_direction_10m || 250; WX.code = c.weather_code; WX.ok = 1;
+    try{ localStorage.setItem('terra_sky_wx', JSON.stringify({ t: Date.now(), w: WX })); }catch(e){}
+  }).catch(()=>{});
+}
+loadWeather();
+setInterval(loadWeather, 15*60*1000);
+
+/* ---------- WebGL ---------- */
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl', { antialias:false, alpha:false, preserveDrawingBuffer:false, powerPreference:'low-power' });
+const VS = 'attribute vec2 p; varying vec2 v; void main(){ v = p*0.5+0.5; gl_Position = vec4(p,0.0,1.0); }';
+const FS = `
+precision highp float;
+varying vec2 v;
+uniform vec2 uRes; uniform float uT;
+uniform vec3 uSun; uniform vec3 uMoon; uniform float uPhase;
+uniform vec3 uCov; uniform vec2 uWind; uniform float uRain; uniform float uSnow;
+uniform float uPitch; uniform float uFov;
+float h21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
+vec2 h22(vec2 p){ return fract(sin(vec2(dot(p,vec2(127.1,311.7)), dot(p,vec2(269.5,183.3))))*43758.5453); }
+float vn(vec2 x){ vec2 i = floor(x), f = fract(x); f = f*f*(3.0-2.0*f);
+  return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
+float fbm(vec2 p){ float s = 0.0, a = 0.5; for(int k=0;k<5;k++){ s += a*vn(p); p = p*2.02 + 3.7; a *= 0.5; } return s; }
+float wor(vec2 x){ vec2 i = floor(x), f = fract(x); float d = 1.0;
+  for(int j=-1;j<=1;j++) for(int k=-1;k<=1;k++){ vec2 o = vec2(float(k), float(j)); vec2 r = o + h22(i+o) - f; d = min(d, dot(r,r)); }
+  return sqrt(d); }
+vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
+void main(){
+  /* camera: lying on your back, head toward north, looking up at uPitch elevation */
+  vec2 q = (v*2.0 - 1.0) * vec2(uRes.x/uRes.y, 1.0) * tan(uFov*0.5);
+  float cp = cos(uPitch), sp = sin(uPitch);
+  vec3 fwd = vec3(0.0, cp, sp), up = vec3(0.0, -sp, cp), rt = vec3(1.0, 0.0, 0.0);
+  vec3 d = normalize(fwd + rt*q.x + up*q.y);
+  float el = d.z;
+  float sunH = uSun.z;
+  float dayF = smoothstep(-0.10, 0.12, sunH);
+  float twi = exp(-abs(sunH)*9.0) * smoothstep(-0.25, 0.0, sunH);
+  /* ---- sky: Rayleigh-ish gradient with real sun glow ---- */
+  float mu = dot(d, uSun);
+  float h = pow(clamp(el, 0.0, 1.0), 0.55);
+  vec3 zen = mix(vec3(0.004,0.007,0.020), vec3(0.10,0.30,0.75), dayF);
+  vec3 hor = mix(vec3(0.010,0.016,0.040), vec3(0.55,0.72,0.92), dayF);
+  vec3 sky = mix(hor, zen, h);
+  sky += vec3(1.0,0.45,0.18) * twi * pow(1.0 - h, 3.0) * 1.2 * (0.6 + 0.4*max(mu,0.0));
+  sky += vec3(1.0,0.85,0.6) * pow(max(mu,0.0), 8.0) * 0.25 * dayF;
+  float sunDisk = smoothstep(0.99975, 0.99990, mu) * step(-0.02, sunH);
+  /* stars and Moon */
+  float night = 1.0 - smoothstep(-0.18, -0.04, sunH);
+  if(night > 0.0 && el > 0.0){
+    vec2 sp2 = vec2(atan(d.x, d.y), asin(d.z)) * 260.0;
+    vec2 id = floor(sp2), f = fract(sp2); float hs = h21(id);
+    if(hs > 0.985){ vec2 c = vec2(h21(id+1.3), h21(id+7.9))*0.6+0.2; float m = (hs-0.985)/0.015;
+      sky += vec3(0.9,0.93,1.0) * smoothstep(0.12, 0.0, length(f - c)) * m * night * (0.8 + 0.2*sin(uT*3.0 + hs*80.0)); }
+  }
+  float mm = dot(d, uMoon);
+  float moonDisk = smoothstep(0.99985, 0.99993, mm) * step(-0.02, uMoon.z);
+  sky += vec3(0.75,0.80,0.95) * exp((mm - 1.0)*900.0) * 0.12 * uPhase * (1.0 - dayF) * step(0.0, uMoon.z);
+  vec3 col = sky + vec3(1.0,0.97,0.9)*sunDisk*12.0 + vec3(0.92,0.94,1.0)*moonDisk*(0.25 + 0.75*uPhase)*(1.0 - dayF*0.7);
+  /* ---- clouds: three layers projected onto their real heights ---- */
+  if(el > 0.015){
+    vec3 light = mix(vec3(0.05,0.06,0.09) + vec3(0.20,0.22,0.28)*uPhase*step(0.0,uMoon.z), vec3(1.0,0.98,0.95), dayF);
+    light = mix(light, vec3(1.0,0.55,0.30), twi*0.85);
+    float dist = 1.0 / el;                                   /* slant range factor */
+    float haze = exp(-dist*0.09);
+    float accA = 0.0; vec3 accC = vec3(0.0);
+    /* high: cirrus streaks at ~9 km, drawn first (farthest) */
+    {
+      vec2 P = d.xy / el * 9.0 + uWind*uT*1.6;
+      vec2 Ps = vec2(P.x*0.12 + P.y*0.05, P.y*0.6 - P.x*0.2);
+      float n = fbm(Ps*0.35 + fbm(P*0.15)*1.5);
+      float a = smoothstep(1.0 - uCov.z*0.9, 1.25 - uCov.z*0.9, n) * 0.55 * smoothstep(0.02, 0.15, uCov.z);
+      vec3 c = light * (0.85 + 0.25*pow(max(mu,0.0), 6.0));
+      accC = mix(accC, c, a); accA = max(accA, a);
+    }
+    /* mid: altostratus / altocumulus deck at ~4 km */
+    {
+      vec2 P = d.xy / el * 4.0 + uWind*uT*1.2 + 37.0;
+      float cl = 1.0 - wor(P*0.9 + fbm(P*0.4)*1.4);
+      float n = cl*0.55 + fbm(P*0.7)*0.45;
+      float th = mix(0.85, 0.25, uCov.y);
+      float a = smoothstep(th, th + 0.18, n) * smoothstep(0.02, 0.2, uCov.y);
+      vec3 c = light * mix(0.55, 0.95, smoothstep(th, th+0.45, n)) * (0.9 + 0.3*pow(max(mu,0.0), 4.0));
+      accC = mix(accC, c, a); accA = accA + a*(1.0 - accA);
+    }
+    /* low: cumulus / stratocumulus at ~1.5 km, closest and fastest */
+    {
+      vec2 P = d.xy / el * 1.5 + uWind*uT;
+      vec2 Pw = P + vec2(fbm(P*0.6), fbm(P*0.6 + 5.2))*1.1;
+      float c1 = 1.0 - wor(Pw*0.55);
+      float c2 = 1.0 - wor(Pw*1.7);
+      float fb = fbm(Pw*2.3);
+      float n = c1*0.55 + c2*0.25 + fb*0.20;
+      float th = mix(0.80, 0.22, uCov.x);
+      float a = smoothstep(th, th + 0.16, n) * smoothstep(0.02, 0.12, uCov.x);
+      /* billow shading: compare density a step toward the sun -> lit sides and shadowed folds */
+      vec2 sd2 = normalize(uSun.xy + 1e-4) * 0.10;
+      vec2 Pt = Pw - sd2;
+      float n2 = (1.0 - wor(Pt*0.55))*0.55 + (1.0 - wor(Pt*1.7))*0.25 + fbm(Pt*2.3)*0.20;
+      float lit = clamp(0.5 + (n - n2)*4.0, 0.0, 1.0);
+      float thick = smoothstep(th, th + 0.45, n);
+      float base = mix(1.0, 0.30, thick * mix(0.55, 1.0, uCov.x));
+      float body = mix(base, 1.0, lit*0.55*(1.0 - uCov.x*0.5));
+      float silver = pow(max(mu, 0.0), 10.0) * (1.0 - thick) * 2.5 * dayF;
+      vec3 c = light * body * (0.85 + 0.30*fb) + light * silver;
+      if(uRain > 0.5 || uSnow > 0.5) c *= 0.6;
+      accC = mix(accC, c, a); accA = accA + a*(1.0 - accA);
+    }
+    accC = mix(hor * 0.9 + light*0.1, accC, haze);
+    col = mix(col, accC, accA * smoothstep(0.015, 0.08, el));
+  }
+  /* rain streaks / snowflakes falling past the eye */
+  if(uRain > 0.5){
+    vec2 r = v*vec2(uRes.x/uRes.y, 1.0)*vec2(90.0, 7.0) + vec2(0.0, uT*14.0);
+    float s = smoothstep(0.985, 1.0, h21(floor(r))) * smoothstep(0.0, 0.6, fract(r.y)) ;
+    col += vec3(0.6,0.65,0.7) * s * 0.18;
+  }
+  if(uSnow > 0.5){
+    for(int L=0; L<3; L++){
+      float z = 1.0 + float(L);
+      vec2 r = v*vec2(uRes.x/uRes.y, 1.0)*(9.0*z) + vec2(sin(uT*0.7 + z)*0.6, uT*(0.9/z)*3.0);
+      vec2 id = floor(r); vec2 f = fract(r) - 0.5 + (h22(id) - 0.5)*0.6;
+      float s = smoothstep(0.09/z, 0.0, length(f)) * step(0.55, h21(id + z));
+      col += vec3(0.9,0.92,0.95) * s * 0.55 / z;
+    }
+  }
+  col = aces(col * 1.15);
+  col = pow(col, vec3(1.0/2.2));
+  /* gentle film grain so gradients never band on OLED */
+  col += (h21(gl_FragCoord.xy + fract(uT)) - 0.5) / 255.0;
+  gl_FragColor = vec4(col, 1.0);
+}`;
+function sh(t, s){ const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); if(!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(o)); return o; }
+const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+const ap = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
+const U = {}; ['uRes','uT','uSun','uMoon','uPhase','uCov','uWind','uRain','uSnow','uPitch','uFov'].forEach(k => U[k] = gl.getUniformLocation(pr, k));
+function layout(){
+  const dpr = Math.min(window.devicePixelRatio || 1, 2) * CFG.scale;
+  cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+  gl.viewport(0, 0, cv.width, cv.height);
+}
+addEventListener('resize', layout); layout();
+const cov = [WX.low, WX.mid, WX.high];
+let last = 0;
+function frame(t){
+  requestAnimationFrame(frame);
+  if(t - last < 33) return; last = t;
+  const ms = now();
+  const sm = sunMoon(ms);
+  for(let i=0;i<3;i++) cov[i] += ([WX.low, WX.mid, WX.high][i] - cov[i]) * 0.02;   /* weather changes fade in */
+  /* wind blows FROM windDir: clouds move toward windDir+180. Altitude winds are ~3x surface. */
+  const wd = (WX.windDir + 180) * D2R, ws = Math.max(1.5, WX.wind) * 3.0 / 1000;   /* km per second */
+  gl.uniform2f(U.uRes, cv.width, cv.height);
+  gl.uniform1f(U.uT, (ms/1000) % 100000);
+  gl.uniform3fv(U.uSun, dirOf(sm.sun)); gl.uniform3fv(U.uMoon, dirOf(sm.moon)); gl.uniform1f(U.uPhase, sm.phase);
+  gl.uniform3f(U.uCov, cov[0], cov[1], cov[2]);
+  gl.uniform2f(U.uWind, Math.sin(wd)*ws, Math.cos(wd)*ws);
+  gl.uniform1f(U.uRain, WX.rain); gl.uniform1f(U.uSnow, WX.snow);
+  gl.uniform1f(U.uPitch, 62*D2R); gl.uniform1f(U.uFov, 82*D2R);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+requestAnimationFrame(frame);
+for(const ev of ['contextmenu','wheel','touchmove','dblclick','selectstart'])
+  addEventListener(ev, e=>e.preventDefault(), { passive:false });
+</script>
+</body>
+</html>

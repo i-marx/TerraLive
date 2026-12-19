@@ -14,8 +14,8 @@ android {
         applicationId = "com.terralive.wallpapers"
         minSdk = 26
         targetSdk = 36
-        versionCode = 129
-        versionName = "1.0.129"
+        versionCode = 130
+        versionName = "1.1.0-hd-test"
         buildConfigField("String", "BUILD_DATE", "\"" + SimpleDateFormat("M/d/yyyy").format(Date()) + "\"")
     }
     buildFeatures {
@@ -41,6 +41,8 @@ android {
             }
         }
         debug {
+            // test builds next to the Play version: gradle assembleDebug -Phdtest
+            if (project.hasProperty("hdtest")) applicationIdSuffix = ".hdtest"
             // sign the debug build with the stable Terra key too, so sideloaded
             // debug APKs upgrade cleanly across CI builds (no signature clashes)
             if (System.getenv("TERRA_KEYSTORE") != null) {

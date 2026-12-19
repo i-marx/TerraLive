@@ -67,8 +67,16 @@ const CFG = {
   try{
     const q = new URLSearchParams(location.search);
     const m = q.get('mode');
-    if(m === 'locked' || m === 'closeup' || m === 'sky') CFG.mode = m;
+    CFG.view = 'iss';
+    if(m === 'country'){ CFG.mode = 'closeup'; CFG.view = 'country'; }
+    else if(m === 'locked' || m === 'closeup' || m === 'sky') CFG.mode = m;
     else if(q.get('lock') === '1') CFG.mode = 'locked';
+    /* HD presets (Dec 19): ISS oblique with Earth's curve, or my country filling the screen */
+    if(CFG.view === 'country'){ CFG.cuAltitudeKm = 520; CFG.cuLookDown = 78; CFG.cuAzimuth = 0; CFG.cuRoll = 0; CFG.cuFov = 84; CFG.cuBackKm = 110; }
+    else { CFG.cuAltitudeKm = 415; CFG.cuLookDown = 33; CFG.cuAzimuth = 25; CFG.cuRoll = 0; CFG.cuFov = 72; CFG.cuBackKm = 300; }
+    CFG.pin = q.get('pin') === '1' ? 1 : 0; CFG.pinLabel = q.get('pinlabel') || 'My location';
+    CFG.hd = q.get('hd') === '0' ? 0 : 1;
+    CFG.hshift = parseFloat(q.get('hshift')) || 0;   /* preview only: shift the clock by N hours */
     const la = parseFloat(q.get('lat')), lo = parseFloat(q.get('lon'));
     if(isFinite(la) && isFinite(lo)){ CFG.userLat = la; CFG.userLon = lo; }
     else if(CFG.mode === 'sky'){ CFG.userLat = 0; CFG.userLon = 0; }   /* sky stays sky; app will set location */
@@ -81,6 +89,7 @@ const CFG = {
     ovr('roll',     v=>CFG.cuRoll=v);
     ovr('alt',      v=>CFG.cuAltitudeKm=v);
     ovr('fov',      v=>CFG.cuFov=v);
+    ovr('back',     v=>CFG.cuBackKm=v);
     ovr('glidespd', v=>CFG.glideSpd=v);   /* deg of longitude per second: ISS-style drift */
     CFG.look = 3;   /* Marx's pick: maximum polarizer */
     if(q.has('look')){ const lv=parseFloat(q.get('look')); if(isFinite(lv)) CFG.look = lv; }
@@ -177,7 +186,7 @@ function demoJd(){
 }
 function jdNow(ms){
   if(ms===undefined && CFG.demo) return demoJd();
-  return (ms===undefined?Date.now():ms)/86400000 + 2440587.5;
+  return (ms===undefined?Date.now() + (CFG.hshift||0)*3600000:ms)/86400000 + 2440587.5;
 }
 function norm360(x){ x %= 360; return x < 0 ? x + 360 : x; }
 function gmstDeg(n){ return norm360(280.46061837 + 360.98564736629*n); }
@@ -1050,6 +1059,16 @@ const earthUniforms = {
   regOut  : { value: flatTex('#000000') },
   uHasRegO:{ value: 0.0 },
   uRegO   : { value: new THREE.Vector4(0.5, 0.5, 1.0, 1.0) },
+  hdMid   : { value: flatTex('#000000') },
+  hdWide  : { value: flatTex('#000000') },
+  uHdW    : { value: new THREE.Vector4(0, 0, 1, 1) },
+  uHasHdW : { value: 0.0 },
+  hdFine  : { value: flatTex('#000000') },
+  uHdM    : { value: new THREE.Vector4(0, 0, 1, 1) },
+  uHdF    : { value: new THREE.Vector4(0, 0, 1, 1) },
+  uHasHdM : { value: 0.0 },
+  uHasHdF : { value: 0.0 },
+  uLonOff : { value: 0.0 },
   uMoonDir: { value: new THREE.Vector3(0,0,1) },
   snowMap : { value: flatTex('#000000') },
   uHasSnow: { value: 0.0 },
@@ -1082,6 +1101,15 @@ const earthMat = new THREE.ShaderMaterial({
     uniform sampler2D regDay; uniform sampler2D regNight;
     uniform float uHasRegD; uniform float uHasRegN; uniform vec4 uReg;
     uniform sampler2D regOut; uniform float uHasRegO; uniform vec4 uRegO;
+    uniform sampler2D hdMid; uniform sampler2D hdFine; uniform sampler2D hdWide; uniform vec4 uHdW; uniform float uHasHdW; uniform vec4 uHdM; uniform vec4 uHdF;
+    uniform float uHasHdM; uniform float uHasHdF; uniform float uLonOff;
+    /* Sentinel-2 HD tier: a Web Mercator tile mosaic (EOX cloudless 2017, 10 m source) */
+    vec3 hdSample(sampler2D t, vec4 b, vec2 mm, float bias, out float w){
+      vec2 q = (mm - b.xy) / b.zw;
+      float e = min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y));
+      w = smoothstep(0.0, 0.08, e);
+      return pow(texture2D(t, vec2(q.x, 1.0 - q.y), bias).rgb, vec3(2.2));
+    }
     uniform vec3 uMoonDir; uniform float uMoonAmt; uniform float uEmb;
     uniform sampler2D snowMap; uniform float uHasSnow;
     uniform float uLook;
@@ -1128,6 +1156,26 @@ const earthMat = new THREE.ShaderMaterial({
       day = mix(day, pow(texture2D(regOut, ruv2, -0.2).rgb, vec3(2.2)), rin2 * uHasRegO);
       /* sharp inner tier overrides */
       day = mix(day, pow(texture2D(regDay, ruv, -0.60).rgb, vec3(2.2)), rin * uHasRegD);
+      if(uHasHdM > 0.5 || uHasHdW > 0.5){
+        float lonD = vUv.x*360.0 - 180.0 - uLonOff;
+        lonD = mod(lonD + 180.0, 360.0) - 180.0;
+        float latR = clamp(vUv.y*180.0 - 90.0, -85.0, 85.0) * 0.0174533;
+        vec2 mm = vec2((lonD + 180.0)/360.0, (1.0 - log(tan(latR) + 1.0/cos(latR))/3.14159265)*0.5);
+        float wM = 0.0, wF = 0.0, wW = 0.0;
+        vec3 hd = vec3(0.0);
+        if(uHasHdW > 0.5){ hd = hdSample(hdWide, uHdW, mm, -0.35, wW); }
+        if(uHasHdM > 0.5){ vec3 hm = hdSample(hdMid, uHdM, mm, -0.35, wM); hd = mix(hd, hm, wM); }
+        wM = max(wM, wW);
+        if(uHasHdF > 0.5){ vec3 hf = hdSample(hdFine, uHdF, mm, -0.35, wF); hd = mix(hd, hf, wF); }
+        /* Sentinel fills open sea with flat colour: hand water back to the ocean pipeline */
+        float wat = smoothstep(0.004, 0.02, hd.b - hd.g) * smoothstep(0.006, 0.03, hd.b - hd.r);
+        float hl = dot(hd, vec3(0.2126, 0.7152, 0.0722));
+        hd = mix(vec3(hl), hd, 0.86) * 1.04;
+        /* water drawn from the sharp coastline, deep Baltic-navy, not the soft 1 km map */
+        vec3 sea = mix(day, vec3(0.006, 0.016, 0.040), 0.7);
+        hd = mix(hd, sea, wat);
+        day = mix(day, hd, wM);
+      }
       /* ocean lift: deep water in the source imagery is crushed near black.
          Real oceans seen from space read as rich blue (atmospheric scattering),
          so lift only dark WATER pixels toward a deep sea blue. */
@@ -1259,14 +1307,15 @@ scene.add(earth);
 /* ---------- clouds ---------- */
 const cloudUniforms = { map:{ value:null }, sunDir:{ value: earthUniforms.sunDir.value },
   uMoonDir: earthUniforms.uMoonDir, uMoonAmt: earthUniforms.uMoonAmt, uEmb:{ value: 1.0 }, uSky:{ value: 0.0 }, uFlash:{ value: 0.0 },
-  skyTex:{ value: null }, uWinC:{ value: new THREE.Vector2(0.5,0.5) }, uWinS:{ value: 1.0 }, uSkyReady:{ value: 0.0 } };
+  skyTex:{ value: null }, uWinC:{ value: new THREE.Vector2(0.5,0.5) }, uWinS:{ value: 1.0 }, uSkyReady:{ value: 0.0 },
+  uClose:{ value: (CFG.mode === 'closeup') ? 1.0 : 0.0 } };
 const cloudMat = new THREE.ShaderMaterial({
   uniforms: cloudUniforms, transparent: true, depthWrite: false,
   vertexShader: `
-    varying vec3 vN; varying vec2 vUv; varying vec2 vSkyUv;
+    varying vec3 vN; varying vec2 vUv; varying vec2 vSkyUv; varying vec3 vObj;
     uniform vec2 uWinC; uniform float uWinS;
     void main(){
-      vUv = uv; vN = normalize(mat3(modelMatrix) * normal);
+      vUv = uv; vN = normalize(mat3(modelMatrix) * normal); vObj = normalize(position);
       vSkyUv = (uv - uWinC) * uWinS + 0.5;
       gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0);
     }`,
@@ -1274,7 +1323,17 @@ const cloudMat = new THREE.ShaderMaterial({
     uniform sampler2D map; uniform vec3 sunDir;
     uniform vec3 uMoonDir; uniform float uMoonAmt; uniform float uEmb; uniform float uSky; uniform float uFlash;
     uniform sampler2D skyTex; uniform float uSkyReady; varying vec2 vSkyUv;
-    varying vec3 vN; varying vec2 vUv;
+    varying vec3 vN; varying vec2 vUv; varying vec3 vObj; uniform float uClose;
+    float h31(vec3 p){ p = fract(p*0.3183099 + 0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+    float vn3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.0-2.0*f);
+      return mix(mix(mix(h31(i), h31(i+vec3(1,0,0)), f.x), mix(h31(i+vec3(0,1,0)), h31(i+vec3(1,1,0)), f.x), f.y),
+                 mix(mix(h31(i+vec3(0,0,1)), h31(i+vec3(1,0,1)), f.x), mix(h31(i+vec3(0,1,1)), h31(i+vec3(1,1,1)), f.x), f.y), f.z); }
+    float fbm3(vec3 p){ float v = 0.0, a = 0.5; for(int k=0;k<5;k++){ v += a*vn3(p); p = p*2.03 + 7.1; a *= 0.5; } return v; }
+    vec3 h33(vec3 p){ p = vec3(dot(p,vec3(127.1,311.7,74.7)), dot(p,vec3(269.5,183.3,246.1)), dot(p,vec3(113.5,271.9,124.6))); return fract(sin(p)*43758.5453); }
+    float worley(vec3 x){ vec3 i = floor(x), f = fract(x); float d = 1.0;
+      for(int k=-1;k<=1;k++) for(int j=-1;j<=1;j++) for(int q=-1;q<=1;q++){
+        vec3 o = vec3(float(q), float(j), float(k)); vec3 r = o + h33(i + o) - f; d = min(d, dot(r, r)); }
+      return sqrt(d); }
     vec3 aces(vec3 x){ return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14), 0.0, 1.0); }
     void main(){
       vec3 n = normalize(vN);
@@ -1286,6 +1345,25 @@ const cloudMat = new THREE.ShaderMaterial({
          nothing, real cloud decks keep their full presence. */
       float aRaw = t.r * t.a;
       float a = pow(clamp((aRaw - 0.10) * 1.11, 0.0, 1.0), 0.85);
+      float cBump = 1.0;
+      if(uClose > 0.5 && uSky < 0.5){
+        /* orbit close-up: the satellite map is ~5 km per pixel, far too soft at
+           ISS range. Keep its real cover, but carve true cloud structure into it:
+           cumulus cells (~6 km), streets and wisps, plus self-shading tops. */
+        vec3 P = vObj * 1100.0;
+        float wp = fbm3(P*0.5);
+        vec3 Pw = P + vec3(wp, fbm3(P*0.5 + 9.0), wp*0.7) * 2.2;   /* warp: organic, not grid-like */
+        float c1 = 1.0 - worley(Pw*0.33);      /* ~18 km convective cells */
+        float c2 = 1.0 - worley(Pw*1.25);      /* ~5 km cumulus heads */
+        float fn = fbm3(Pw*2.6);               /* wisps and edges */
+        float base = c1*0.55 + c2*0.30 + fn*0.25;
+        float cover = a;
+        float th = 1.02 - cover*0.98;
+        a = smoothstep(th, th + 0.16, base) * smoothstep(0.0, 0.25, cover);
+        /* sunlit tops: cell centres bright, seams between cells in soft shadow */
+        cBump = 0.42 + 0.78*smoothstep(0.25, 0.95, base);
+        cBump *= 0.85;
+      }
       if(uSky > 0.5){
         /* ground view: synthesize fine texture inside the real satellite cover
            field (the same honest trick as the polar caps) and light the
@@ -1325,7 +1403,7 @@ const cloudMat = new THREE.ShaderMaterial({
       float aTo = texture2D(map, vUv + vec2(-sunUV.x, sunUV.y)).a;
       float emb = clamp((a - aTo) * 2.2 * uEmb, -1.0, 1.0);
       float embLit = 1.0 + 0.35*max(emb, 0.0) - 0.30*max(-emb, 0.0);
-      vec3 dayC   = vec3(1.0, 0.995, 0.98) * (l * 2.6 * embLit + 0.005);
+      vec3 dayC   = vec3(1.0, 0.995, 0.98) * (l * 2.6 * embLit * cBump + 0.005);
       /* night clouds are moonlit: bright grey-blue decks under a full moon,
          faint slate at new moon - so weather never just evaporates at night */
       float mlit = max(dot(n, uMoonDir), 0.0);
@@ -1346,7 +1424,7 @@ const cloudMat = new THREE.ShaderMaterial({
 });
 const clouds = new THREE.Mesh(new THREE.SphereGeometry(1.006, 384, 384), cloudMat);
 clouds.visible = false;
-scene.add(clouds);
+if(!/[?&]cl=0/.test(location.search)) scene.add(clouds);
 
 /* ---------- atmosphere halo ---------- */
 const atmoMat = new THREE.ShaderMaterial({
@@ -2546,6 +2624,128 @@ function applyParallax(amp){
   p.setLength(L);
 }
 
+/* ===== HD Earth (Dec 19): Sentinel-2 cloudless 2017 by EOX, CC BY 4.0 =====
+   Two tile mosaics around the user's location, kept in Web Mercator so tiles
+   are stitched as-is: mid (z9, ~170 m/px, the whole country) and fine
+   (z11, ~40 m/px, the ground right below the orbit view). Composed once,
+   cached in IndexedDB, so later wallpaper reloads paint instantly. */
+function loadHD(){
+  if(window.__PUB || CFG.mode !== 'closeup' || !CFG.hd) return;
+  earthUniforms.uLonOff.value = CFG.lonOffset || 0;
+  const LAYER = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2017_3857/default/g/';
+  const N = 16, SZ = 256*N;
+  function tier(z, key, onTex){
+    const n = Math.pow(2, z);
+    const lat = Math.max(-84, Math.min(84, CFG.userLat)) * D2R;
+    const cx = (CFG.userLon + 180)/360 * n;
+    const cy = (1 - Math.log(Math.tan(lat) + 1/Math.cos(lat))/Math.PI)/2 * n;
+    const x0 = Math.floor(cx - N/2), y0 = Math.max(0, Math.min(n - N, Math.floor(cy - N/2)));
+    const bounds = new THREE.Vector4(x0/n, y0/n, N/n, N/n);
+    const ck = 'hd2_' + z + '_' + x0 + '_' + y0;
+    function done(cv){
+      const t = new THREE.CanvasTexture(cv);
+      t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
+      t.generateMipmaps = true; t.needsUpdate = true;
+      onTex(t, bounds);
+    }
+    idbGet(ck).then(function(blob){
+      if(blob){
+        const im = new Image();
+        im.onload = function(){ const cv = document.createElement('canvas'); cv.width = SZ; cv.height = SZ; cv.getContext('2d').drawImage(im, 0, 0); done(cv); };
+        im.onerror = function(){ build(); };
+        im.src = URL.createObjectURL(blob);
+      } else build();
+    });
+    function build(){
+      const cv = document.createElement('canvas'); cv.width = SZ; cv.height = SZ;
+      const cx2 = cv.getContext('2d');
+      const jobs = [];
+      for(let j=0;j<N;j++) for(let i=0;i<N;i++) jobs.push([i, j]);
+      let ok = 0, left = jobs.length, active = 0, failed = 0;
+      function next(){
+        while(active < 4 && jobs.length){
+          const jb = jobs.shift(); active++;
+          const tx = ((x0 + jb[0]) % n + n) % n, ty = y0 + jb[1];
+          const im = new Image(); im.crossOrigin = 'anonymous';
+          let tries = 0;
+          const fin = function(good){
+            if(good){ cx2.drawImage(im, jb[0]*256, jb[1]*256); ok++; } else failed++;
+            window.__hdlog = (window.__hdlog||{}); window.__hdlog[z] = [ok, failed, left-1];
+            active--; left--;
+            if(left === 0){
+              if(ok > jobs.length*0 && ok >= N*N*0.9){
+                done(cv);
+                try{ cv.toBlob(function(b){ if(b) idbPut(ck, b); }, 'image/jpeg', 0.9); }catch(e){}
+              } else if(ok > 0){ done(cv); }
+            } else next();
+          };
+          im.onload = function(){ fin(true); };
+          im.onerror = function(){ if(++tries < 6){ setTimeout(function(){ im.src = LAYER + z + '/' + ty + '/' + tx + '.jpg?r=' + tries; }, 2500*tries); } else fin(false); };
+          im.src = LAYER + z + '/' + ty + '/' + tx + '.jpg';
+        }
+      }
+      next();
+    }
+  }
+  tier(8, 'wide', function(t, b){ earthUniforms.hdWide.value = t; earthUniforms.uHdW.value.copy(b); earthUniforms.uHasHdW.value = 1.0; });
+  tier(9, 'mid', function(t, b){ earthUniforms.hdMid.value = t; earthUniforms.uHdM.value.copy(b); earthUniforms.uHasHdM.value = 1.0; });
+  if(CFG.view !== 'country') setTimeout(function(){
+    tier(11, 'fine', function(t, b){ earthUniforms.hdFine.value = t; earthUniforms.uHdF.value.copy(b); earthUniforms.uHasHdF.value = 1.0; });
+  }, 1200);
+}
+loadHD();
+
+/* ===== My location pin: a soft glowing beacon on the ground with a label ===== */
+let _pin = null;
+function makePin(){
+  if(!CFG.pin || CFG.mode === 'sky') return;
+  const g = new THREE.Group();
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 256;
+  const c = cv.getContext('2d');
+  const gr = c.createRadialGradient(128,128,0,128,128,128);
+  gr.addColorStop(0,'rgba(255,255,255,1)'); gr.addColorStop(0.12,'rgba(255,255,255,0.95)');
+  gr.addColorStop(0.2,'rgba(120,200,255,0.55)'); gr.addColorStop(0.5,'rgba(60,150,255,0.12)'); gr.addColorStop(1,'rgba(0,0,0,0)');
+  c.fillStyle = gr; c.fillRect(0,0,256,256);
+  const dot = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent:true, depthTest:false, depthWrite:false, blending:THREE.AdditiveBlending }));
+  g.add(dot);
+  const rc = document.createElement('canvas'); rc.width = 256; rc.height = 256;
+  const r2 = rc.getContext('2d'); r2.strokeStyle = 'rgba(170,220,255,0.9)'; r2.lineWidth = 6;
+  r2.beginPath(); r2.arc(128,128,110,0,Math.PI*2); r2.stroke();
+  const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(rc), transparent:true, depthTest:false, depthWrite:false }));
+  g.add(ring);
+  const lc = document.createElement('canvas'); lc.width = 512; lc.height = 128;
+  const l2 = lc.getContext('2d');
+  l2.font = '500 44px system-ui, sans-serif'; l2.textAlign = 'center'; l2.textBaseline = 'middle';
+  l2.shadowColor = 'rgba(0,0,0,0.85)'; l2.shadowBlur = 10; l2.fillStyle = 'rgba(255,255,255,0.95)';
+  l2.fillText(CFG.pinLabel || 'My location', 256, 64);
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(lc), transparent:true, depthTest:false, depthWrite:false }));
+  g.add(label);
+  g.renderOrder = 10; dot.renderOrder = 10; ring.renderOrder = 10; label.renderOrder = 11;
+  _pin = { g, dot, ring, label };
+  scene.add(g);
+}
+makePin();
+function updatePin(gm){
+  if(!_pin) return;
+  const d = locationDir(CFG.userLat, CFG.userLon, gm + (typeof _spin === 'number' ? _spin : 0));
+  const P = new THREE.Vector3(d[0], d[1], d[2]).multiplyScalar(1.0012);
+  _pin.g.position.copy(P);
+  /* size in screen terms: a constant fraction of the distance to the camera */
+  const dist = camera.position.distanceTo(P);
+  const k = dist * Math.tan(camera.fov * D2R / 2) * 2;   /* world height of the screen at that depth */
+  const t = (performance.now() % 2600) / 2600;
+  _pin.dot.scale.set(k*0.05, k*0.05, 1);
+  _pin.ring.scale.set(k*(0.02 + 0.06*t), k*(0.02 + 0.06*t), 1);
+  _pin.ring.material.opacity = 0.9 * (1 - t);
+  const up = camera.up.clone().normalize();
+  _pin.label.position.copy(up.multiplyScalar(k*0.045));
+  _pin.label.scale.set(k*0.16, k*0.04, 1);
+  /* hide when the spot is on the far side of the planet */
+  const vis = P.clone().normalize().dot(camera.position.clone().sub(P).normalize()) > 0.02;
+  _pin.g.visible = vis;
+}
+
 function update(){
   const n = jdNow() - 2451545.0;
 
@@ -2631,9 +2831,14 @@ function update(){
     const az = CFG.cuAzimuth*D2R, ld = CFG.cuLookDown*D2R, roll = CFG.cuRoll*D2R;
     const tangent = E.clone().multiplyScalar(Math.sin(az)).addScaledVector(N, Math.cos(az));
     const camR = (6371 + CFG.cuAltitudeKm) / 6371;
-    camera.position.copy(Lp).multiplyScalar(camR);
-    const fwd = Lp.clone().multiplyScalar(-Math.sin(ld)).addScaledVector(tangent, Math.cos(ld)).normalize();
-    let right = new THREE.Vector3().crossVectors(fwd, Lp).normalize();
+    /* step the camera back along the view heading so the location sits in the
+       lower middle of the frame with the horizon and Earth's curve above */
+    const bk = (CFG.cuBackKm || 0) / 6371;
+    const Lb = Lp.clone().multiplyScalar(Math.cos(bk)).addScaledVector(tangent, -Math.sin(bk)).normalize();
+    const tb = tangent.clone().multiplyScalar(Math.cos(bk)).addScaledVector(Lp, Math.sin(bk)).normalize();
+    camera.position.copy(Lb).multiplyScalar(camR);
+    const fwd = Lb.clone().multiplyScalar(-Math.sin(ld)).addScaledVector(tb, Math.cos(ld)).normalize();
+    let right = new THREE.Vector3().crossVectors(fwd, Lb).normalize();
     let up = new THREE.Vector3().crossVectors(right, fwd);
     right = right.multiplyScalar(Math.cos(roll)).addScaledVector(up, Math.sin(roll));
     up = new THREE.Vector3().crossVectors(right, fwd);
@@ -2666,6 +2871,7 @@ function update(){
     camera.lookAt(0,0,0);
   }
 
+  try{ updatePin(gmR); }catch(e){}
   /* unlock spin: a 180-degree orbit decelerating smoothly into rest.
      The whole camera system rotates rigidly, so the final frame IS the
      static view - seamless by construction. */

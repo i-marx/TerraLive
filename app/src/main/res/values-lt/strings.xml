@@ -12,8 +12,12 @@
     <string name="section_view">VAIZDAS</string>
     <string name="mode_full">Visas vaizdas</string>
     <string name="mode_full_sub">Žemė iš gilaus kosmoso, tikra diena ir naktis</string>
-    <string name="mode_closeup">Iš arti virš mano vietos</string>
-    <string name="mode_closeup_sub">Žema orbita virš tavo namų, itin ryškus reljefas</string>
+    <string name="mode_closeup">Vaizdas iš kosminės stoties</string>
+    <string name="mode_closeup_sub">Kaip nuotrauka iš TKS: Žemės kreivė, tavo kraštas ryškiai</string>
+    <string name="mode_country">Mano šalis</string>
+    <string name="mode_country_sub">Visa tavo šalis per visą ekraną, palydovo ryškumu</string>
+    <string name="pin_title">Rodyti mano vietą</string>
+    <string name="pin_sub">Švelniai šviečiantis taškas planetoje ten, kur esi</string>
     <string name="section_effects">EFEKTAI</string>
     <string name="fx_parallax">Paralaksas pakreipus</string>
     <string name="fx_parallax_sub">Planeta švelniai juda judinant telefoną</string>
@@ -36,6 +40,6 @@
     <string name="wp_earth_title">Planeta</string>
     <string name="wp_earth_sub">Žemė iš orbitos realiuoju laiku: gyvi debesys, tikras naktinis dangus, tikras Mėnulis</string>
     <string name="wp_sky_title">Dangaus vaizdas</string>
-    <string name="wp_sky_sub">Dangus virš tavęs gyvai: tikri debesys, lietus ir sniegas, lėktuvai, TKS, naktis be šviesos taršos</string>
+    <string name="wp_sky_sub">Pažvelk aukštyn: tikri debesys virš tavęs dabar, lietus ir sniegas, tikra Saulė, Mėnulis ir žvaigždės</string>
     <string name="language">Kalba</string>
 </resources>

@@ -23,6 +23,7 @@ object Wallpapers {
     const val KEY_ROT = "slow_rotation"       // Boolean, default false
     const val KEY_SKY_SATS = "sky_satellites"   // Boolean, default true
     const val KEY_SKY_PLANES = "sky_aircraft"    // Boolean, default true
+    const val KEY_PIN = "my_location_pin"       // Boolean, default false
     private const val DEFAULT = "earth"
 
     val ALL = listOf(
@@ -40,11 +41,10 @@ object Wallpapers {
             val motS = if (pS.getBoolean(KEY_MOTION, true)) 1 else 0
             val latS = pS.getFloat(KEY_LAT, Float.NaN)
             val lonS = pS.getFloat(KEY_LON, Float.NaN)
-            val qsS = StringBuilder("?look=3&motion=").append(motS).append("&mode=sky")
+            /* rebuilt Dec 19: the live "clouds above me" sky scene */
+            val qsS = StringBuilder("?motion=").append(motS)
             if (!latS.isNaN() && !lonS.isNaN()) qsS.append("&lat=").append(latS).append("&lon=").append(lonS)
-            qsS.append("&sats=").append(if (pS.getBoolean(KEY_SKY_SATS, true)) 1 else 0)
-            qsS.append("&planes=").append(if (pS.getBoolean(KEY_SKY_PLANES, true)) 1 else 0)
-            return assetUrl("earth") + qsS.toString()
+            return assetUrl("skylive") + qsS.toString()
         }
         val base = assetUrl(id)
         if (id != "earth") return base
@@ -58,8 +58,12 @@ object Wallpapers {
         val lat = p.getFloat(KEY_LAT, Float.NaN)
         val lon = p.getFloat(KEY_LON, Float.NaN)
         val qs = StringBuilder("?look=").append(look).append("&motion=").append(mot).append("&rot=").append(rt)
+        val pin = p.getBoolean(KEY_PIN, false)
         if (mode != "full" && !lat.isNaN() && !lon.isNaN())
             qs.append("&mode=").append(mode).append("&lat=").append(lat).append("&lon=").append(lon)
+        else if (pin && !lat.isNaN() && !lon.isNaN())
+            qs.append("&lat=").append(lat).append("&lon=").append(lon)
+        if (pin) qs.append("&pin=1")
         return base + qs.toString()
     }
 

@@ -15,8 +15,12 @@
     <string name="section_view">VIEW</string>
     <string name="mode_full">Full view</string>
     <string name="mode_full_sub">Earth from deep space, real day and night</string>
-    <string name="mode_closeup">Close-up over my place</string>
-    <string name="mode_closeup_sub">Low orbit above your home, ultra-HD terrain</string>
+    <string name="mode_closeup">Space station view</string>
+    <string name="mode_closeup_sub">Like a photo from the ISS: Earth\'s curve, your region in sharp detail</string>
+    <string name="mode_country">My country</string>
+    <string name="mode_country_sub">Your whole country fills the screen, in satellite detail</string>
+    <string name="pin_title">Show my location</string>
+    <string name="pin_sub">A soft glowing pin on the planet where you are</string>
     <string name="section_effects">EFFECTS</string>
     <string name="fx_parallax">Parallax on tilt</string>
     <string name="fx_parallax_sub">The planet shifts subtly as you move your phone</string>
@@ -39,6 +43,6 @@
     <string name="wp_earth_title">The Planet</string>
     <string name="wp_earth_sub">Earth from orbit in real time: live clouds, true night sky, real Moon</string>
     <string name="wp_sky_title">Sky View</string>
-    <string name="wp_sky_sub">The sky above you, live: real clouds, rain and snow, planes, the ISS, a night with zero light pollution</string>
+    <string name="wp_sky_sub">Look up: the real clouds above you right now, rain and snow, the real Sun, Moon and stars</string>
     <string name="language">Language</string>
 </resources>

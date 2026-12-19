@@ -37,7 +37,7 @@ class MainActivity : AppCompatActivity() {
 
     private val locationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) { if (pendingMode == "skyloc") applySkyLocation() else applyMode(pendingMode) }
+            if (granted) { if (pendingMode == "skyloc" || pendingMode == "pin") { applySkyLocation(); if (pendingMode == "pin") { Wallpapers.prefs(this).edit().putBoolean(Wallpapers.KEY_PIN, true).apply(); refreshSheet() } } else applyMode(pendingMode) }
             else {
                 Wallpapers.setMode(this, "full")
                 Toast.makeText(this, getString(R.string.toast_loc_perm), Toast.LENGTH_LONG).show()
@@ -333,14 +333,22 @@ class MainActivity : AppCompatActivity() {
         sectionLabel(body, getString(R.string.section_view))
         val planetModes = listOf(
             Triple("full", getString(R.string.mode_full), getString(R.string.mode_full_sub)),
-            Triple("closeup", getString(R.string.mode_closeup), getString(R.string.mode_closeup_sub))
+            Triple("closeup", getString(R.string.mode_closeup), getString(R.string.mode_closeup_sub)),
+            Triple("country", getString(R.string.mode_country), getString(R.string.mode_country_sub))
         )
         for ((id, title, sub) in planetModes) {
             val on = id == currentMode
             body.addView(optionCard(on, title, sub) { selectMode(id) })
         }
-        sectionLabel(body, getString(R.string.section_effects))
         val p = Wallpapers.prefs(this)
+        val pinOn = p.getBoolean(Wallpapers.KEY_PIN, false)
+        body.addView(optionCard(pinOn, getString(R.string.pin_title), getString(R.string.pin_sub)) {
+            if (pinOn) { p.edit().putBoolean(Wallpapers.KEY_PIN, false).apply(); refreshSheet() }
+            else if (!p.getFloat(Wallpapers.KEY_LAT, Float.NaN).isNaN()) { p.edit().putBoolean(Wallpapers.KEY_PIN, true).apply(); refreshSheet() }
+            else if (hasLocationPermission()) { applySkyLocation(); p.edit().putBoolean(Wallpapers.KEY_PIN, true).apply(); refreshSheet() }
+            else { pendingMode = "pin"; locationPermission.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
+        })
+        sectionLabel(body, getString(R.string.section_effects))
         val motionOn = p.getBoolean(Wallpapers.KEY_MOTION, true)
         body.addView(optionCard(motionOn, getString(R.string.fx_parallax),
             getString(R.string.fx_parallax_sub)) {
@@ -371,17 +379,6 @@ class MainActivity : AppCompatActivity() {
             if (hasLoc) getString(R.string.sky_loc_set) else getString(R.string.sky_loc_use),
             if (hasLoc) getString(R.string.sky_loc_set_sub)
             else getString(R.string.sky_loc_need_sub)) { requestSkyLocation() })
-        sectionLabel(body, getString(R.string.section_above_you))
-        val satsOn = p.getBoolean(Wallpapers.KEY_SKY_SATS, true)
-        body.addView(optionCard(satsOn, getString(R.string.sky_sats),
-            getString(R.string.sky_sats_sub)) {
-            p.edit().putBoolean(Wallpapers.KEY_SKY_SATS, !satsOn).apply(); refreshSheet()
-        })
-        val plnOn = p.getBoolean(Wallpapers.KEY_SKY_PLANES, true)
-        body.addView(optionCard(plnOn, getString(R.string.sky_planes),
-            getString(R.string.sky_planes_sub)) {
-            p.edit().putBoolean(Wallpapers.KEY_SKY_PLANES, !plnOn).apply(); refreshSheet()
-        })
         sectionLabel(body, getString(R.string.section_effects))
         val motionOn = p.getBoolean(Wallpapers.KEY_MOTION, true)
         body.addView(optionCard(motionOn, getString(R.string.fx_parallax),
@@ -393,7 +390,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun addVersionFooter(body: LinearLayout) {
         val ver = TextView(this)
-        ver.text = "vc" + BuildConfig.VERSION_CODE + " (" + BuildConfig.BUILD_DATE + ")"
+        ver.text = "vc" + BuildConfig.VERSION_CODE + " (" + BuildConfig.BUILD_DATE + ")\nImagery: Sentinel-2 cloudless 2017 by EOX (CC BY 4.0), contains modified Copernicus Sentinel data; NASA"
         ver.textSize = 12f
         ver.setTextColor(0x66FFFFFF.toInt())
         ver.gravity = android.view.Gravity.CENTER
