@@ -3054,7 +3054,7 @@ if(/[?&]lab=1/.test(location.search)) (function(){
     const v = $('lv').value, p = PLACES[+$('lp').value];
     u.set('mode', v === 'full' ? 'full' : v); u.set('lat', p[1]); u.set('lon', p[2]);
     u.set('lm', $('lm').value); u.set('lt', $('lt').value); u.set('pin', $('lpin').checked ? '1' : '0'); u.set('intro', '0'); u.set('lab', '1');
-    location.search = u.toString();
+    location.replace(location.href.split('?')[0] + '?' + u.toString());
   }
   $('lv').onchange = reload; $('lp').onchange = reload; $('lpin').onchange = reload;
   $('lm').oninput = shift; $('lt').oninput = shift;

@@ -25,14 +25,6 @@ class LabActivity : AppCompatActivity() {
         web.settings.allowFileAccess = true
         web.settings.allowUniversalAccessFromFileURLs = true
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
-        val sw = TextView(this).apply {
-            text = "Earth / Sky"
-            setTextColor(Color.WHITE); textSize = 14f
-            setBackgroundColor(0xCC0A0D14.toInt())
-            setPadding(36, 22, 36, 22)
-            setOnClickListener { sky = !sky; load() }
-        }
-        root.addView(sw, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply { topMargin = 90; rightMargin = 24 })
         setContentView(root)
         load()
     }

@@ -155,74 +155,11 @@ class MainActivity : AppCompatActivity() {
     private fun light(tv: TextView) { tv.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL) }
     private fun medium(tv: TextView) { tv.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
 
+    /* one wallpaper only (Dec 19): the main screen IS the Earth settings, no catalog */
     private fun renderList() {
         listView.removeAllViews()
-        val selectedId = Wallpapers.selected(this)
-        for (w in Wallpapers.ALL) {
-            val selected = w.id == selectedId
-            val card = MaterialCardView(this).apply {
-                radius = dp(22f).toFloat()
-                setCardBackgroundColor(ContextCompat.getColor(this@MainActivity,
-                    if (selected) R.color.aero_glass_hi else R.color.aero_glass))
-                strokeWidth = dp(1f)
-                strokeColor = ContextCompat.getColor(this@MainActivity,
-                    if (selected) R.color.aero_stroke_hi else R.color.aero_stroke)
-                cardElevation = 0f
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(12f) }
-                setOnClickListener {
-                    Wallpapers.select(this@MainActivity, w.id)
-                    renderList()
-                    openSheet()
-                }
-            }
-            val inner = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(22f), dp(20f), dp(22f), dp(20f))
-            }
-            inner.addView(TextView(this).apply {
-                text = getString(w.titleRes)
-                setTextColor(ContextCompat.getColor(this@MainActivity,
-                    if (selected) R.color.aero_ice else R.color.aero_text))
-                textSize = 17f
-                letterSpacing = 0.06f
-                light(this)
-            })
-            inner.addView(TextView(this).apply {
-                text = getString(w.subtitleRes)
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.aero_text_dim))
-                textSize = 13f
-                setPadding(0, dp(4f), 0, 0)
-            })
-            inner.addView(TextView(this).apply {
-                text = getString(R.string.tap_to_configure)
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.aero_text_faint))
-                textSize = 11f
-                letterSpacing = 0.10f
-                setPadding(0, dp(10f), 0, 0)
-                medium(this)
-            })
-            card.addView(inner)
-            listView.addView(card)
-        }
-        listView.addView(TextView(this).apply {
-            text = getString(R.string.coming_soon)
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.aero_text_faint))
-            textSize = 11f
-            letterSpacing = 0.08f
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, dp(12f), 0, 0)
-        })
-        listView.addView(TextView(this).apply {
-            text = "vc" + BuildConfig.VERSION_CODE + " (" + BuildConfig.BUILD_DATE + ")"
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.aero_text_faint))
-            textSize = 11f
-            letterSpacing = 0.08f
-            gravity = android.view.Gravity.CENTER
-            setPadding(0, dp(18f), 0, dp(8f))
-        })
+        if (Wallpapers.selected(this) != "earth") Wallpapers.select(this, "earth")
+        fillSheet(listView)
     }
 
     private fun openSheet() {

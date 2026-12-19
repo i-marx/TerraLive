@@ -27,8 +27,8 @@ object Wallpapers {
     private const val DEFAULT = "earth"
 
     val ALL = listOf(
-        WallpaperInfo("earth", R.string.wp_earth_title, R.string.wp_earth_sub),
-        WallpaperInfo("sky", R.string.wp_sky_title, R.string.wp_sky_sub)
+        WallpaperInfo("earth", R.string.wp_earth_title, R.string.wp_earth_sub)
+        /* Sky view scrapped Dec 19 (Marius): not good enough to ship */
         // coming soon: more places on Earth - oceans, mountains, rain...
     )
 
