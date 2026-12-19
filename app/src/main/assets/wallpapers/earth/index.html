@@ -73,7 +73,7 @@ const CFG = {
     else if(q.get('lock') === '1') CFG.mode = 'locked';
     /* HD presets (Dec 19): ISS oblique with Earth's curve, or my country filling the screen */
     if(CFG.view === 'country'){ CFG.cuAltitudeKm = 520; CFG.cuLookDown = 78; CFG.cuAzimuth = 0; CFG.cuRoll = 0; CFG.cuFov = 84; CFG.cuBackKm = 110; }
-    else { CFG.cuAltitudeKm = 415; CFG.cuLookDown = 33; CFG.cuAzimuth = 25; CFG.cuRoll = 0; CFG.cuFov = 72; CFG.cuBackKm = 300; }
+    else { CFG.cuAltitudeKm = 415; CFG.cuLookDown = 33; CFG.cuAzimuth = 25; CFG.cuRoll = 0; CFG.cuFov = 72; CFG.cuBackKm = 480; }
     CFG.pin = q.get('pin') === '1' ? 1 : 0; CFG.pinLabel = q.get('pinlabel') || 'My location';
     CFG.hd = q.get('hd') === '0' ? 0 : 1;
     CFG.hshift = parseFloat(q.get('hshift')) || 0;   /* preview only: shift the clock by N hours */
@@ -1061,6 +1061,9 @@ const earthUniforms = {
   uRegO   : { value: new THREE.Vector4(0.5, 0.5, 1.0, 1.0) },
   hdMid   : { value: flatTex('#000000') },
   hdWide  : { value: flatTex('#000000') },
+  hdNight : { value: flatTex('#000000') },
+  uHdN    : { value: new THREE.Vector4(0, 0, 1, 1) },
+  uHasHdN : { value: 0.0 },
   uHdW    : { value: new THREE.Vector4(0, 0, 1, 1) },
   uHasHdW : { value: 0.0 },
   hdFine  : { value: flatTex('#000000') },
@@ -1101,7 +1104,9 @@ const earthMat = new THREE.ShaderMaterial({
     uniform sampler2D regDay; uniform sampler2D regNight;
     uniform float uHasRegD; uniform float uHasRegN; uniform vec4 uReg;
     uniform sampler2D regOut; uniform float uHasRegO; uniform vec4 uRegO;
-    uniform sampler2D hdMid; uniform sampler2D hdFine; uniform sampler2D hdWide; uniform vec4 uHdW; uniform float uHasHdW; uniform vec4 uHdM; uniform vec4 uHdF;
+    uniform sampler2D hdMid; uniform sampler2D hdFine; uniform sampler2D hdWide; uniform vec4 uHdW; uniform float uHasHdW;
+    uniform sampler2D hdNight; uniform vec4 uHdN; uniform float uHasHdN;
+    vec2 mercOf(vec2 uv, float lonOff){ float lonD = mod(uv.x*360.0 - 180.0 - lonOff + 180.0, 360.0) - 180.0; float latR = clamp(uv.y*180.0 - 90.0, -85.0, 85.0) * 0.0174533; return vec2((lonD + 180.0)/360.0, (1.0 - log(tan(latR) + 1.0/cos(latR))/3.14159265)*0.5); } uniform vec4 uHdM; uniform vec4 uHdF;
     uniform float uHasHdM; uniform float uHasHdF; uniform float uLonOff;
     /* Sentinel-2 HD tier: a Web Mercator tile mosaic (EOX cloudless 2017, 10 m source) */
     vec3 hdSample(sampler2D t, vec4 b, vec2 mm, float bias, out float w){
@@ -1253,6 +1258,20 @@ const earthMat = new THREE.ShaderMaterial({
       float cuF = step(1.5, uNightBlur);
       vec3 lights = nSoft * (0.9 + 0.7*cuF) * (1.0 - mix(0.26, 0.62, cuF)*rN)
                   + nSharp * (0.22 + mix(0.48, 0.95, cuF)*rN);
+      if(uHasHdN > 0.5){
+        /* NASA Black Marble at ~500 m, the sharpest global night data there is:
+           strip its navy background, tighten the cores, keep a faint glow */
+        float wN;
+        vec2 mmN = mercOf(vUv, uLonOff);
+        vec3 bmS = hdSample(hdNight, uHdN, mmN, 0.0, wN);
+        float wN2; vec3 bmG = hdSample(hdNight, uHdN, mmN, 2.5, wN2);
+        vec3 core = max(bmS - vec3(0.010, 0.012, 0.030), 0.0);
+        core = core * smoothstep(0.012, 0.08, dot(core, vec3(0.33)));
+        vec3 glow = max(bmG - vec3(0.010, 0.012, 0.030), 0.0);
+        vec3 hdL = core * 0.85 + glow * 0.30;
+        hdL = mix(vec3(dot(hdL, vec3(0.33))), hdL, 0.55);
+        lights = mix(lights, hdL, wN);
+      }
       col += lights * vec3(1.0, 0.80, 0.52) * (1.0 - dmix) * 2.1 * uHasNight;
       /* atmospheric scattering: soft haze thickening toward the limb */
       float mu = max(dot(nGeo, vd), 0.0);
@@ -1308,7 +1327,9 @@ scene.add(earth);
 const cloudUniforms = { map:{ value:null }, sunDir:{ value: earthUniforms.sunDir.value },
   uMoonDir: earthUniforms.uMoonDir, uMoonAmt: earthUniforms.uMoonAmt, uEmb:{ value: 1.0 }, uSky:{ value: 0.0 }, uFlash:{ value: 0.0 },
   skyTex:{ value: null }, uWinC:{ value: new THREE.Vector2(0.5,0.5) }, uWinS:{ value: 1.0 }, uSkyReady:{ value: 0.0 },
-  uClose:{ value: (CFG.mode === 'closeup') ? 1.0 : 0.0 } };
+  uClose:{ value: (CFG.mode === 'closeup') ? 1.0 : 0.0 },
+  nightMap: earthUniforms.nightMap, uHasNight: earthUniforms.uHasNight,
+  hdNight: earthUniforms.hdNight, uHdN: earthUniforms.uHdN, uHasHdN: earthUniforms.uHasHdN, uLonOff: earthUniforms.uLonOff };
 const cloudMat = new THREE.ShaderMaterial({
   uniforms: cloudUniforms, transparent: true, depthWrite: false,
   vertexShader: `
@@ -1324,12 +1345,14 @@ const cloudMat = new THREE.ShaderMaterial({
     uniform vec3 uMoonDir; uniform float uMoonAmt; uniform float uEmb; uniform float uSky; uniform float uFlash;
     uniform sampler2D skyTex; uniform float uSkyReady; varying vec2 vSkyUv;
     varying vec3 vN; varying vec2 vUv; varying vec3 vObj; uniform float uClose;
-    float h31(vec3 p){ p = fract(p*0.3183099 + 0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+    uniform sampler2D nightMap; uniform float uHasNight;
+    uniform sampler2D hdNight; uniform vec4 uHdN; uniform float uHasHdN; uniform float uLonOff;
+    float h31(vec3 p3){ p3 = fract(p3 * 0.1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
     float vn3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f*f*(3.0-2.0*f);
       return mix(mix(mix(h31(i), h31(i+vec3(1,0,0)), f.x), mix(h31(i+vec3(0,1,0)), h31(i+vec3(1,1,0)), f.x), f.y),
                  mix(mix(h31(i+vec3(0,0,1)), h31(i+vec3(1,0,1)), f.x), mix(h31(i+vec3(0,1,1)), h31(i+vec3(1,1,1)), f.x), f.y), f.z); }
     float fbm3(vec3 p){ float v = 0.0, a = 0.5; for(int k=0;k<5;k++){ v += a*vn3(p); p = p*2.03 + 7.1; a *= 0.5; } return v; }
-    vec3 h33(vec3 p){ p = vec3(dot(p,vec3(127.1,311.7,74.7)), dot(p,vec3(269.5,183.3,246.1)), dot(p,vec3(113.5,271.9,124.6))); return fract(sin(p)*43758.5453); }
+    vec3 h33(vec3 p3){ p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yxz + 33.33); return fract((p3.xxy + p3.yxx) * p3.zyx); }
     float worley(vec3 x){ vec3 i = floor(x), f = fract(x); float d = 1.0;
       for(int k=-1;k<=1;k++) for(int j=-1;j<=1;j++) for(int q=-1;q<=1;q++){
         vec3 o = vec3(float(q), float(j), float(k)); vec3 r = o + h33(i + o) - f; d = min(d, dot(r, r)); }
@@ -1358,7 +1381,7 @@ const cloudMat = new THREE.ShaderMaterial({
         float fn = fbm3(Pw*2.6);               /* wisps and edges */
         float base = c1*0.55 + c2*0.30 + fn*0.25;
         float cover = a;
-        float th = 1.02 - cover*0.98;
+        float th = 0.98 - cover*1.12;   /* a full deck stays closed; gaps only where the real cover thins */
         a = smoothstep(th, th + 0.16, base) * smoothstep(0.0, 0.25, cover);
         /* sunlit tops: cell centres bright, seams between cells in soft shadow */
         cBump = 0.42 + 0.78*smoothstep(0.25, 0.95, base);
@@ -1407,9 +1430,22 @@ const cloudMat = new THREE.ShaderMaterial({
       /* night clouds are moonlit: bright grey-blue decks under a full moon,
          faint slate at new moon - so weather never just evaporates at night */
       float mlit = max(dot(n, uMoonDir), 0.0);
-      vec3 nightC = vec3(0.034, 0.042, 0.062)
-                  + vec3(0.115, 0.135, 0.175) * mlit * uMoonAmt;
+      vec3 nightC = (vec3(0.034, 0.042, 0.062)
+                  + vec3(0.115, 0.135, 0.175) * mlit * uMoonAmt) * mix(1.0, 0.40, uClose);
       vec3 c = mix(nightC, dayC, dm);
+      /* city light seen through cloud: a soft warm glow on the cloud base, the
+         way towns look from the ISS on an overcast night */
+      vec3 cityG = pow(texture2D(nightMap, vUv, 4.5).rgb, vec3(2.2)) * uHasNight;
+      if(uHasHdN > 0.5){
+        float lonD = mod(vUv.x*360.0 - 180.0 - uLonOff + 180.0, 360.0) - 180.0;
+        float latR = clamp(vUv.y*180.0 - 90.0, -85.0, 85.0) * 0.0174533;
+        vec2 mm = vec2((lonD + 180.0)/360.0, (1.0 - log(tan(latR) + 1.0/cos(latR))/3.14159265)*0.5);
+        vec2 q = (mm - uHdN.xy) / uHdN.zw;
+        float e = min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y));
+        vec3 g = max(pow(texture2D(hdNight, vec2(q.x, 1.0 - q.y), 5.5).rgb, vec3(2.2)) - vec3(0.010, 0.012, 0.030), 0.0) * 2.4;
+        cityG = mix(cityG, g, smoothstep(0.0, 0.08, e));
+      }
+      c += cityG * vec3(1.0, 0.70, 0.42) * 3.4 * (1.0 - dm) * uClose;
       /* dusk band: clouds stay sunset-lit through the terminator instead of
          cutting to black, then hand over to moonlight */
       float ca2 = dot(n, sunDir);
@@ -1418,7 +1454,7 @@ const cloudMat = new THREE.ShaderMaterial({
       c += vec3(0.62, 0.74, 1.0) * 0.17 * pow(smoothstep(-0.12, 0.12, ca2), 1.4);
       c = pow(aces(c), vec3(1.0/2.2));
       /* keep night clouds fairly opaque so they read as shapes over the lights */
-      float alpha = a * mix(0.80, 0.94, dm);
+      float alpha = a * mix(mix(0.80, 0.90, uClose), 0.94, dm);
       gl_FragColor = vec4(c, alpha);
     }`
 });
@@ -2634,14 +2670,15 @@ function loadHD(){
   earthUniforms.uLonOff.value = CFG.lonOffset || 0;
   const LAYER = 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2017_3857/default/g/';
   const N = 16, SZ = 256*N;
-  function tier(z, key, onTex){
+  function tier(z, key, onTex, layerUrl){
+    const L = layerUrl || LAYER;
     const n = Math.pow(2, z);
     const lat = Math.max(-84, Math.min(84, CFG.userLat)) * D2R;
     const cx = (CFG.userLon + 180)/360 * n;
     const cy = (1 - Math.log(Math.tan(lat) + 1/Math.cos(lat))/Math.PI)/2 * n;
     const x0 = Math.floor(cx - N/2), y0 = Math.max(0, Math.min(n - N, Math.floor(cy - N/2)));
     const bounds = new THREE.Vector4(x0/n, y0/n, N/n, N/n);
-    const ck = 'hd2_' + z + '_' + x0 + '_' + y0;
+    const ck = 'hd2_' + key + '_' + z + '_' + x0 + '_' + y0;
     function done(cv){
       const t = new THREE.CanvasTexture(cv);
       t.anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -2681,8 +2718,8 @@ function loadHD(){
             } else next();
           };
           im.onload = function(){ fin(true); };
-          im.onerror = function(){ if(++tries < 6){ setTimeout(function(){ im.src = LAYER + z + '/' + ty + '/' + tx + '.jpg?r=' + tries; }, 2500*tries); } else fin(false); };
-          im.src = LAYER + z + '/' + ty + '/' + tx + '.jpg';
+          im.onerror = function(){ if(++tries < 6){ setTimeout(function(){ im.src = L + z + '/' + ty + '/' + tx + '.jpg?r=' + tries; }, 2500*tries); } else fin(false); };
+          im.src = L + z + '/' + ty + '/' + tx + '.jpg';
         }
       }
       next();
@@ -2690,6 +2727,7 @@ function loadHD(){
   }
   tier(8, 'wide', function(t, b){ earthUniforms.hdWide.value = t; earthUniforms.uHdW.value.copy(b); earthUniforms.uHasHdW.value = 1.0; });
   tier(9, 'mid', function(t, b){ earthUniforms.hdMid.value = t; earthUniforms.uHdM.value.copy(b); earthUniforms.uHasHdM.value = 1.0; });
+  tier(8, 'night', function(t, b){ earthUniforms.hdNight.value = t; earthUniforms.uHdN.value.copy(b); earthUniforms.uHasHdN.value = 1.0; }, 'https://tiles.maps.eox.at/wmts/1.0.0/blackmarble_3857/default/g/');
   if(CFG.view !== 'country') setTimeout(function(){
     tier(11, 'fine', function(t, b){ earthUniforms.hdFine.value = t; earthUniforms.uHdF.value.copy(b); earthUniforms.uHasHdF.value = 1.0; });
   }, 1200);
@@ -2720,7 +2758,6 @@ function makePin(){
   l2.shadowColor = 'rgba(0,0,0,0.85)'; l2.shadowBlur = 10; l2.fillStyle = 'rgba(255,255,255,0.95)';
   l2.fillText(CFG.pinLabel || 'My location', 256, 64);
   const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(lc), transparent:true, depthTest:false, depthWrite:false }));
-  g.add(label);
   g.renderOrder = 10; dot.renderOrder = 10; ring.renderOrder = 10; label.renderOrder = 11;
   _pin = { g, dot, ring, label };
   scene.add(g);
@@ -2735,12 +2772,11 @@ function updatePin(gm){
   const dist = camera.position.distanceTo(P);
   const k = dist * Math.tan(camera.fov * D2R / 2) * 2;   /* world height of the screen at that depth */
   const t = (performance.now() % 2600) / 2600;
-  _pin.dot.scale.set(k*0.05, k*0.05, 1);
-  _pin.ring.scale.set(k*(0.02 + 0.06*t), k*(0.02 + 0.06*t), 1);
+  _pin.dot.scale.set(k*0.022, k*0.022, 1);
+  _pin.ring.scale.set(k*(0.01 + 0.035*t), k*(0.01 + 0.035*t), 1);
   _pin.ring.material.opacity = 0.9 * (1 - t);
   const up = camera.up.clone().normalize();
-  _pin.label.position.copy(up.multiplyScalar(k*0.045));
-  _pin.label.scale.set(k*0.16, k*0.04, 1);
+
   /* hide when the spot is on the far side of the planet */
   const vis = P.clone().normalize().dot(camera.position.clone().sub(P).normalize()) > 0.02;
   _pin.g.visible = vis;
@@ -2843,7 +2879,7 @@ function update(){
     right = right.multiplyScalar(Math.cos(roll)).addScaledVector(up, Math.sin(roll));
     up = new THREE.Vector3().crossVectors(right, fwd);
     camera.up.copy(up);
-    if(CFG.motion){ camera.position.addScaledVector(right, _pjx*0.026*_pFade).addScaledVector(up, _pjy*0.026*_pFade); }
+    if(CFG.motion){ camera.position.addScaledVector(right, _pjx*0.0035*_pFade).addScaledVector(up, _pjy*0.0035*_pFade); }
     _cuTgt.set(camera.position.x + fwd.x, camera.position.y + fwd.y, camera.position.z + fwd.z);
     camera.lookAt(_cuTgt.x, _cuTgt.y, _cuTgt.z);
   } else if(CFG.mode === 'locked'){
