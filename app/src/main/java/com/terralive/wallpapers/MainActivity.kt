@@ -389,6 +389,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addVersionFooter(body: LinearLayout) {
+        if (BuildConfig.DEBUG) body.addView(optionCard(false, "Test lab", "Switch view, place, time, clouds and layers") {
+            startActivity(Intent(this, LabActivity::class.java))
+        })
         val ver = TextView(this)
         ver.text = "vc" + BuildConfig.VERSION_CODE + " (" + BuildConfig.BUILD_DATE + ")\nImagery: Sentinel-2 cloudless 2017 by EOX (CC BY 4.0), contains modified Copernicus Sentinel data; NASA"
         ver.textSize = 12f

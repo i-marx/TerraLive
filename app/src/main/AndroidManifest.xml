@@ -16,6 +16,7 @@
         android:localeConfig="@xml/locales_config"
         android:allowBackup="true">
 
+        <activity android:name=".LabActivity" android:exported="false" android:theme="@style/Theme.AppCompat.NoActionBar" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

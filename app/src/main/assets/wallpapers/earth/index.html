@@ -2341,7 +2341,7 @@ function updateExtras(gm, sd, mdU, illum){
     _pjx += (_ptx-_pjx)*Math.min(1, dt*3.5); _pjy += (_pty-_pjy)*Math.min(1, dt*3.5);
   }
   _pFade = (_introP < 1) ? 0 : Math.min(1, _pFade + dt*0.5);
-  if(CFG.rot && _introP >= 1 && (CFG.mode === 'full' || CFG.mode === 'closeup')){ _spin += dt * (CFG.rotSpd || 0.01047); }
+  if(CFG.rot && _introP >= 1 && (CFG.mode === 'full' || CFG.mode === 'closeup')){ _spin += dt * (CFG.rotSpd || 0.0026); }
   /* moonlight uniforms */
   earthUniforms.uMoonDir.value.set(mdU[0], mdU[1], mdU[2]);
   earthUniforms.uMoonAmt.value=illum;
@@ -2746,9 +2746,8 @@ function makePin(){
   gr.addColorStop(0.2,'rgba(120,200,255,0.55)'); gr.addColorStop(0.5,'rgba(60,150,255,0.12)'); gr.addColorStop(1,'rgba(0,0,0,0)');
   c.fillStyle = gr; c.fillRect(0,0,256,256);
   const dot = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent:true, depthTest:false, depthWrite:false, blending:THREE.AdditiveBlending }));
-  g.add(dot);
   const rc = document.createElement('canvas'); rc.width = 256; rc.height = 256;
-  const r2 = rc.getContext('2d'); r2.strokeStyle = 'rgba(170,220,255,0.9)'; r2.lineWidth = 6;
+  const r2 = rc.getContext('2d'); r2.strokeStyle = 'rgba(190,230,255,0.95)'; r2.lineWidth = 9;
   r2.beginPath(); r2.arc(128,128,110,0,Math.PI*2); r2.stroke();
   const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(rc), transparent:true, depthTest:false, depthWrite:false }));
   g.add(ring);
@@ -2765,15 +2764,15 @@ function makePin(){
 makePin();
 function updatePin(gm){
   if(!_pin) return;
-  const d = locationDir(CFG.userLat, CFG.userLon, gm + (typeof _spin === 'number' ? _spin : 0));
+  const d = locationDir(CFG.userLat, CFG.userLon, gm);
   const P = new THREE.Vector3(d[0], d[1], d[2]).multiplyScalar(1.0012);
   _pin.g.position.copy(P);
   /* size in screen terms: a constant fraction of the distance to the camera */
   const dist = camera.position.distanceTo(P);
   const k = dist * Math.tan(camera.fov * D2R / 2) * 2;   /* world height of the screen at that depth */
   const t = (performance.now() % 2600) / 2600;
-  _pin.dot.scale.set(k*0.022, k*0.022, 1);
-  _pin.ring.scale.set(k*(0.01 + 0.035*t), k*(0.01 + 0.035*t), 1);
+  
+  _pin.ring.scale.set(k*(0.004 + 0.03*t), k*(0.004 + 0.03*t), 1);
   _pin.ring.material.opacity = 0.9 * (1 - t);
   const up = camera.up.clone().normalize();
 
@@ -2975,8 +2974,24 @@ function update(){
 }
 
 let _lastFrame = 0, _tiltMove = 0;
+/* close views use a logarithmic depth buffer; every custom shader must write
+   log depth too, or far objects (Moon, stars) draw through the planet */
+let _ldT = 0;
+function patchLogDepth(){
+  if(!renderer.capabilities.logarithmicDepthBuffer) return;
+  scene.traverse(function(o){
+    const m = o.material; if(!m || !m.isShaderMaterial || m.__ld) return;
+    let vs = m.vertexShader, fs = m.fragmentShader;
+    const vi = vs.lastIndexOf('}');
+    if(vi < 0 || fs.indexOf('void main') < 0) return;
+    vs = '#include <common>\n#include <logdepthbuf_pars_vertex>\n' + vs.slice(0, vi) + '\n#include <logdepthbuf_vertex>\n' + vs.slice(vi);
+    fs = '#include <logdepthbuf_pars_fragment>\n' + fs.replace(/void\s+main\s*\(\s*\)\s*\{/, function(x){ return x + '\n#include <logdepthbuf_fragment>\n'; });
+    m.vertexShader = vs; m.fragmentShader = fs; m.__ld = 1; m.needsUpdate = true;
+  });
+}
 function animate(){
   requestAnimationFrame(animate);
+  if(performance.now() - _ldT > 2000){ _ldT = performance.now(); try{ patchLogDepth(); }catch(e){} }
   const _n = performance.now();
   const _iv = (CFG.motion && (_n - _tiltMove) < 800) ? 16 : 31;   /* 60fps while tilting */
   if(_n - _lastFrame < _iv) return;
@@ -2997,8 +3012,63 @@ try{
 animate();
 
 /* keep it a wallpaper: no interaction at all */
-for(const ev of ['contextmenu','wheel','touchmove','dblclick','selectstart'])
+if(!/[?&]lab=1/.test(location.search)) for(const ev of ['contextmenu','wheel','touchmove','dblclick','selectstart'])
   window.addEventListener(ev, e=>e.preventDefault(), { passive:false });
+
+/* ===== TEST LAB (?lab=1): switch view, place, time, clouds and layers live ===== */
+if(/[?&]lab=1/.test(location.search)) (function(){
+  const q = new URLSearchParams(location.search);
+  const PLACES = [['My location', q.get('mylat') || CFG.userLat, q.get('mylon') || CFG.userLon],
+    ['Vilnius', 54.69, 25.28], ['Alps', 46.5, 9.5], ['Iceland', 64.9, -18.6], ['Sahara', 23.5, 12.0],
+    ['Nile delta', 30.8, 31.0], ['New York', 40.7, -74.0], ['Bahamas', 24.3, -76.5], ['Himalaya', 28.0, 86.9],
+    ['Tokyo', 35.7, 139.7], ['Sydney', -33.9, 151.2], ['Amazon', -3.4, -60.0], ['Rio', -22.9, -43.2]];
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:10px;z-index:99;background:rgba(8,10,16,0.78);color:#e8ecf4;font:13px system-ui,sans-serif;border-radius:14px;padding:10px 12px;backdrop-filter:blur(6px);touch-action:auto;user-select:none';
+  const sel = (id, opts, cur) => '<select id="' + id + '" style="background:#151a24;color:#e8ecf4;border:1px solid #333;border-radius:8px;padding:6px;font:13px system-ui">' +
+    opts.map(o => '<option value="' + o[0] + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>';
+  const mode = CFG.mode === 'closeup' ? (CFG.view === 'country' ? 'country' : 'closeup') : 'full';
+  const pIdx = Math.max(0, PLACES.findIndex(p => Math.abs(p[1] - CFG.userLat) < 0.01 && Math.abs(p[2] - CFG.userLon) < 0.01));
+  const chk = (id, label, on) => '<label style="display:inline-flex;align-items:center;gap:4px;margin:4px 10px 0 0"><input type="checkbox" id="' + id + '"' + (on ? ' checked' : '') + '>' + label + '</label>';
+  box.innerHTML =
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+      sel('lv', [['full','Full Earth'],['closeup','Space station'],['country','My country']], mode) +
+      sel('lp', PLACES.map((p,i) => [i, p[0]]), pIdx) +
+      sel('lm', ['Today','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].map((m,i) => [i, m]), q.get('lm') || 0) +
+      '<span id="lfps" style="margin-left:auto;opacity:0.7"></span>' +
+    '</div>' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><span>Time</span><input id="lt" type="range" min="-24" max="24" step="0.25" value="' + (q.get('lt') || 0) + '" style="flex:1"><span id="ltv" style="width:92px;text-align:right"></span></div>' +
+    '<div>' + chk('lc','Clouds', true) + chk('lh','HD land', true) + chk('ln','HD night', true) + chk('lpin','Pin', !!CFG.pin) + chk('lmw','Milky Way glow', true) + chk('lmo','Moon', true) + '</div>';
+  document.body.appendChild(box);
+  const $ = id => document.getElementById(id);
+  function shift(){
+    const m = +$('lm').value, t = +$('lt').value;
+    let h = t;
+    if(m > 0){ const now = new Date(); let y = now.getUTCFullYear(); const tgt = Date.UTC(y, m - 1, 15, now.getUTCHours(), now.getUTCMinutes()); h += (tgt - now.getTime())/3600000; }
+    CFG.hshift = h;
+    const d = new Date(Date.now() + h*3600000);
+    const loc = new Date(d.getTime() + (CFG.userLon/15)*3600000);
+    $('ltv').textContent = loc.toISOString().slice(5,10) + ' ' + loc.toISOString().slice(11,16) + ' sol';
+  }
+  function reload(){
+    const u = new URLSearchParams(location.search);
+    const v = $('lv').value, p = PLACES[+$('lp').value];
+    u.set('mode', v === 'full' ? 'full' : v); u.set('lat', p[1]); u.set('lon', p[2]);
+    u.set('lm', $('lm').value); u.set('lt', $('lt').value); u.set('pin', $('lpin').checked ? '1' : '0'); u.set('intro', '0'); u.set('lab', '1');
+    location.search = u.toString();
+  }
+  $('lv').onchange = reload; $('lp').onchange = reload; $('lpin').onchange = reload;
+  $('lm').oninput = shift; $('lt').oninput = shift;
+  const keep = {};
+  function hold(name, on){ const U = earthUniforms[name]; if(!U) return; if(!(name in keep)) keep[name] = U.value; U.value = on ? keep[name] : 0.0; }
+  $('lc').onchange = () => { clouds.visible = $('lc').checked; };
+  $('lh').onchange = () => { const on = $('lh').checked; ['uHasHdW','uHasHdM','uHasHdF'].forEach(n => { if(on && n in keep) earthUniforms[n].value = keep[n]; else if(!on){ keep[n] = earthUniforms[n].value; earthUniforms[n].value = 0.0; } }); };
+  $('ln').onchange = () => { const on = $('ln').checked; if(on && 'uHasHdN' in keep) earthUniforms.uHasHdN.value = keep.uHasHdN; else if(!on){ keep.uHasHdN = earthUniforms.uHasHdN.value; earthUniforms.uHasHdN.value = 0.0; } };
+  $('lmw').onchange = () => { scene.traverse(o => { if(o.isPoints && o.geometry && o.geometry.attributes && o.geometry.attributes.position && o.geometry.attributes.position.count > 5000 && o.geometry.attributes.position.count < 80000) o.visible = $('lmw').checked; }); };
+  $('lmo').onchange = () => { moon.visible = $('lmo').checked; };
+  shift();
+  let fr = 0, t0 = performance.now();
+  (function fps(){ fr++; const t = performance.now(); if(t - t0 > 1000){ $('lfps').textContent = fr + ' fps'; fr = 0; t0 = t; } requestAnimationFrame(fps); })();
+})();
 </script>
 </body>
 </html>

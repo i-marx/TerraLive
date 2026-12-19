@@ -105,7 +105,7 @@ varying vec2 v;
 uniform vec2 uRes; uniform float uT;
 uniform vec3 uSun; uniform vec3 uMoon; uniform float uPhase;
 uniform vec3 uCov; uniform vec2 uOff; uniform float uCity; uniform float uRain; uniform float uSnow;
-uniform float uPitch; uniform float uFov; 
+uniform float uPitch; uniform float uFov; uniform vec3 uLay; 
 float h21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 vec2 h22(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
 float vn(vec2 x){ vec2 i = floor(x), f = fract(x); f = f*f*(3.0-2.0*f);
@@ -160,7 +160,7 @@ void main(){
       vec2 P = d.xy / el * 9.0 + uOff*1.6;
       vec2 Ps = vec2(P.x*0.12 + P.y*0.05, P.y*0.6 - P.x*0.2);
       float n = fbm(Ps*0.35 + fbm(P*0.15)*1.5);
-      float a = smoothstep(1.0 - uCov.z*0.9, 1.25 - uCov.z*0.9, n) * 0.55 * smoothstep(0.02, 0.15, uCov.z);
+      float a = smoothstep(1.0 - uCov.z*0.9, 1.25 - uCov.z*0.9, n) * 0.55 * smoothstep(0.02, 0.15, uCov.z) * uLay.z;
       vec3 c = light * (0.85 + 0.25*pow(max(mu,0.0), 6.0));
       accC = mix(accC, c, a); accA = max(accA, a);
     }
@@ -170,7 +170,7 @@ void main(){
       float cl = 1.0 - wor(P*0.9 + fbm(P*0.4)*1.4);
       float n = cl*0.55 + fbm(P*0.7)*0.45;
       float th = mix(0.85, 0.25, uCov.y);
-      float a = smoothstep(th, th + 0.18, n) * smoothstep(0.02, 0.2, uCov.y);
+      float a = smoothstep(th, th + 0.18, n) * smoothstep(0.02, 0.2, uCov.y) * uLay.y;
       vec3 c = light * mix(0.55, 0.95, smoothstep(th, th+0.45, n)) * (0.9 + 0.3*pow(max(mu,0.0), 4.0));
       accC = mix(accC, c, a); accA = accA + a*(1.0 - accA);
     }
@@ -183,7 +183,7 @@ void main(){
       float fb = fbm(Pw*2.3);
       float n = c1*0.55 + c2*0.25 + fb*0.20;
       float th = mix(0.80, 0.22, uCov.x);
-      float a = smoothstep(th, th + 0.16, n) * smoothstep(0.02, 0.12, uCov.x);
+      float a = smoothstep(th, th + 0.16, n) * smoothstep(0.02, 0.12, uCov.x) * uLay.x;
       /* billow shading: compare density a step toward the sun -> lit sides and shadowed folds */
       vec2 sd2 = normalize(uSun.xy + 1e-4) * 0.10;
       vec2 Pt = Pw - sd2;
@@ -226,7 +226,7 @@ const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl
 const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
 const ap = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
-const U = {}; ['uRes','uT','uSun','uMoon','uPhase','uCov','uOff','uCity','uRain','uSnow','uPitch','uFov'].forEach(k => U[k] = gl.getUniformLocation(pr, k));
+const U = {}; ['uRes','uT','uSun','uMoon','uPhase','uCov','uOff','uCity','uRain','uSnow','uPitch','uFov','uLay'].forEach(k => U[k] = gl.getUniformLocation(pr, k));
 function layout(){
   const dpr = Math.min(window.devicePixelRatio || 1, 2) * CFG.scale;
   cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
@@ -234,6 +234,7 @@ function layout(){
 }
 addEventListener('resize', layout); layout();
 const cov = [WX.low, WX.mid, WX.high];
+const LAY = [1,1,1];
 let last = 0, lastMs = 0; const off = [ (CFG.lat*37.1) % 500, (CFG.lon*53.7) % 500 ];
 function frame(t){
   requestAnimationFrame(frame);
@@ -253,12 +254,38 @@ function frame(t){
   gl.uniform2f(U.uOff, off[0], off[1]);
   gl.uniform1f(U.uCity, 0.6);
   gl.uniform1f(U.uRain, WX.rain); gl.uniform1f(U.uSnow, WX.snow);
+  gl.uniform3f(U.uLay, LAY[0], LAY[1], LAY[2]);
   gl.uniform1f(U.uPitch, 62*D2R); gl.uniform1f(U.uFov, 82*D2R);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 requestAnimationFrame(frame);
 for(const ev of ['contextmenu','wheel','touchmove','dblclick','selectstart'])
-  addEventListener(ev, e=>e.preventDefault(), { passive:false });
+  { if(!/[?&]lab=1/.test(location.search)) addEventListener(ev, e=>e.preventDefault(), { passive:false }); }
+
+/* ===== TEST LAB (?lab=1) ===== */
+if(/[?&]lab=1/.test(location.search)){
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:10px;z-index:9;background:rgba(8,10,16,0.78);color:#e8ecf4;font:13px system-ui,sans-serif;border-radius:14px;padding:10px 12px;touch-action:auto';
+  const opts = [['','Live weather'],['clear','Clear'],['cumulus','Cumulus'],['overcast','Overcast'],['rain','Rain'],['snow','Snow']];
+  box.innerHTML = '<div style="display:flex;gap:8px;align-items:center"><select id="sw" style="background:#151a24;color:#e8ecf4;border:1px solid #333;border-radius:8px;padding:6px">' +
+    opts.map(o => '<option value="' + o[0] + '"' + ((CFG.force||'') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select>' +
+    '<select id="sr" style="background:#151a24;color:#e8ecf4;border:1px solid #333;border-radius:8px;padding:6px"><option value="0.5">Half res</option><option value="1"' + (CFG.scale >= 1 ? ' selected' : '') + '>Full res</option></select>' +
+    '<span id="sf" style="margin-left:auto;opacity:0.7"></span></div>' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-top:8px"><span>Time</span><input id="st" type="range" min="-24" max="24" step="0.25" value="' + CFG.hshift + '" style="flex:1"><span id="stv" style="width:60px;text-align:right"></span></div>' +
+    '<div>' + ['Low','Mid','High'].map((n,i) => '<label style="margin-right:12px"><input type="checkbox" id="sl' + i + '" checked> ' + n + ' clouds</label>').join('') + '</div>' +
+    '<div id="sx" style="opacity:0.7;margin-top:4px"></div>';
+  document.body.appendChild(box);
+  const $ = id => document.getElementById(id);
+  const go = () => { const u = new URLSearchParams(location.search); u.set('wx', $('sw').value); u.set('rs', $('sr').value); u.set('hshift', $('st').value); u.set('lab','1'); location.search = u.toString(); };
+  $('sw').onchange = go; $('sr').onchange = go;
+  $('st').oninput = () => { CFG.hshift = +$('st').value; };
+  [0,1,2].forEach(i => $('sl' + i).onchange = () => { LAY[i] = $('sl' + i).checked ? 1 : 0; });
+  let fr = 0, t0 = performance.now();
+  (function f(){ fr++; const t = performance.now(); if(t - t0 > 1000){ $('sf').textContent = fr + ' fps'; fr = 0; t0 = t;
+    const d = new Date(now() + (CFG.lon/15)*3600000); $('stv').textContent = d.toISOString().slice(11,16);
+    $('sx').textContent = 'Cover low ' + Math.round(WX.low*100) + '%  mid ' + Math.round(WX.mid*100) + '%  high ' + Math.round(WX.high*100) + '%' + (WX.rain ? '  rain' : '') + (WX.snow ? '  snow' : '') + (WX.ok ? '' : '  (weather not loaded)'); }
+    requestAnimationFrame(f); })();
+}
 </script>
 </body>
 </html>
